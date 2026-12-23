@@ -171,8 +171,11 @@ jobs:
           )
           tar -C "$out" -cf - . | gzip -1 > "$GITHUB_WORKSPACE/basalt-tp2-sm75-ubuntu24.04-cuda13.2-offline.tar.gz"
           gzip -t "$GITHUB_WORKSPACE/basalt-tp2-sm75-ubuntu24.04-cuda13.2-offline.tar.gz"
-          sha256sum "$GITHUB_WORKSPACE/basalt-tp2-sm75-ubuntu24.04-cuda13.2-offline.tar.gz" \
-            > "$GITHUB_WORKSPACE/basalt-tp2-sm75-ubuntu24.04-cuda13.2-offline.tar.gz.sha256"
+          (
+            cd "$GITHUB_WORKSPACE"
+            sha256sum basalt-tp2-sm75-ubuntu24.04-cuda13.2-offline.tar.gz \
+              > basalt-tp2-sm75-ubuntu24.04-cuda13.2-offline.tar.gz.sha256
+          )
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
