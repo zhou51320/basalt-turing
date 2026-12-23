@@ -1,0 +1,184 @@
+name: Basalt TP2 sm_75 offline bundle
+
+on:
+  push:
+    paths:
+      - '.github/workflows/basalt-tp2-sm75-offline.yml'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'src/models/qwen4exp/tp2/**'
+      - 'tools/tp2_engine.py'
+      - 'tools/tp2_meta_pack.py'
+      - 'tools/convert/**'
+      - 'tools/download_qwen4_q4xl.ps1'
+      - 'tests/models/qwen4exp/tp2_bf16_decode_test.cpp'
+      - 'serve/**'
+      - 'data/flags.toml'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'docs/models/qwen4-35b-a3b-tp2.md'
+      - 'LICENSE'
+      - 'THIRD_PARTY_LICENSES'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: basalt-tp2-sm75-offline-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-download-script:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Parse the Windows Q4_K_XL downloader
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $env:GITHUB_WORKSPACE 'tools/download_qwen4_q4xl.ps1'),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: nvidia/cuda:13.2.0-devel-ubuntu24.04
+    steps:
+      - name: Install build and packaging tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl gcc g++ git gzip libpython3.12 libpython3.12-dev \
+            python3.12 python3-pip tar
+          python3.12 -m pip install --break-system-packages --disable-pip-version-check --no-cache-dir \
+            cmake==3.31.6 ninja==1.13.0 uv==0.12.19
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Configure Qwen4 TP2 for sm_75
+        run: |
+          cmake -S . -B build-tp2 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON \
+            -DBASALT_MODELS=qwen4exp \
+            -DBASALT_TP2=ON \
+            -DBASALT_PYTHON_ENV=OFF \
+            -DBASALT_CUDA_RUNPATH=OFF
+
+      - name: Build TP2 engine, vision sidecar, and BF16 table check
+        run: cmake --build build-tp2 --target basalt-tp2 basalt-vision-tp2 tp2_bf16_decode_test --parallel 2
+
+      - name: Check TP2 BF16 table decoding
+        run: ctest --test-dir build-tp2 -R '^tp2_bf16_decode_test$' --output-on-failure
+
+      - name: Assemble the relocatable offline bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/basalt-tp2-sm75-ubuntu24.04-cuda13.2-offline"
+          rm -rf "$out"
+          mkdir -p "$out"/{bin,lib,python/bin,python/lib,python-packages,serve,tools,data,docs}
+          install -m 755 bin/basalt-tp2 "$out/bin/basalt-tp2"
+          install -m 755 bin/basalt-vision-tp2 "$out/bin/basalt-vision-tp2"
+          cp -a serve/. "$out/serve/"
+          cp -a tools/convert "$out/tools/convert"
+          install -m 755 tools/tp2_engine.py "$out/tools/tp2_engine.py"
+          install -m 644 tools/tp2_meta_pack.py "$out/tools/tp2_meta_pack.py"
+          install -m 644 tools/download_qwen4_q4xl.ps1 "$out/tools/download_qwen4_q4xl.ps1"
+          install -m 644 data/flags.toml "$out/data/flags.toml"
+          install -m 644 docs/models/qwen4-35b-a3b-tp2.md "$out/docs/qwen4-35b-a3b-tp2.md"
+          install -m 644 LICENSE THIRD_PARTY_LICENSES "$out/"
+
+          # The target host supplies libcuda.so.1 through its NVIDIA driver. CUDA user-space
+          # libraries used by Basalt's dynamic cuBLAS loader travel with this bundle.
+          for pattern in 'libcudart.so.13*' 'libcublas.so.13*' 'libcublasLt.so.13*' \
+                         'libnvJitLink.so.13*' 'libnvrtc.so.13*' 'libnvrtc-builtins.so.13*'; do
+            compgen -G "/usr/local/cuda/lib64/$pattern" >/dev/null || {
+              echo "CUDA runtime library not found: $pattern" >&2
+              exit 1
+            }
+            cp -a /usr/local/cuda/lib64/$pattern "$out/lib/"
+          done
+
+          # Bundle Python 3.12 and the pinned server/conversion dependencies so installation stays offline.
+          install -m 755 /usr/bin/python3.12 "$out/python/bin/python3.12"
+          cp -a /usr/lib/python3.12 "$out/python/lib/python3.12"
+          install -m 644 /usr/lib/x86_64-linux-gnu/libpython3.12.so.1.0 "$out/python/lib/libpython3.12.so.1.0"
+          uv export --locked --no-dev --no-emit-project --output-file "$RUNNER_TEMP/basalt-requirements.txt"
+          python3.12 -m pip install --break-system-packages --disable-pip-version-check --no-cache-dir \
+            --only-binary=:all: --target "$out/python-packages" \
+            --requirement "$RUNNER_TEMP/basalt-requirements.txt"
+
+          cat > "$out/BUILD_INFO.txt" <<EOF
+          Source repository: $GITHUB_REPOSITORY
+          Source revision: $(git rev-parse HEAD)
+          Edition: Basalt Qwen4 TP2
+          Engine: basalt-tp2 (sm_75)
+          Vision: basalt-vision-tp2 (sm_75)
+          CUDA toolkit: 13.2
+          Host baseline: Ubuntu 24.04 x86_64
+          Required GPU: two NVIDIA Turing cards, such as RTX 2080 Ti
+          Model weights: not included; use tools/download_qwen4_q4xl.ps1 on Windows
+          PLE: BF16 n-gram table, 39.06 GB, highest precision supported by this TP2 build
+          Driver: supplied by the target host; libcuda.so.1 is not bundled
+          EOF
+
+          cat > "$out/README.txt" <<'EOF'
+          Basalt Qwen4 TP2 sm_75 offline bundle
+
+          Requires Ubuntu 24.04 x86_64, a CUDA 13 compatible NVIDIA driver, and two Turing
+          cards. Model weights are separate. On Windows, run the included
+          tools/download_qwen4_q4xl.ps1 and transfer the resulting model directory.
+
+          The Q4_K_XL source needs conversion before TP2 use. See docs/qwen4-35b-a3b-tp2.md.
+          The engine uses the split-native GGUF, the converted MTP runtime, and the downloaded
+          BF16 n-gram/PLE table. Q4_K_XL's Q8_0 table is lower precision and is not used.
+          The optional vision projector is mmproj-F16.gguf.
+
+          From this directory, start the server with your prepared config:
+            export PYTHONHOME="$PWD/python"
+            export PYTHONPATH="$PWD/python-packages:$PWD"
+            export LD_LIBRARY_PATH="$PWD/lib:$PWD/python/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            python/bin/python3.12 -m serve.server --engine-bin tools/tp2_engine.py \
+              --config /path/to/tp2.json --host 127.0.0.1 --port 8095
+
+          libcuda.so.1 comes from the installed NVIDIA driver and must be available to the loader.
+          EOF
+
+          export PYTHONHOME="$out/python"
+          export PYTHONPATH="$out/python-packages:$out"
+          export LD_LIBRARY_PATH="$out/lib:$out/python/lib"
+          "$out/python/bin/python3.12" -m serve.server --help >/dev/null
+          ldd "$out/bin/basalt-tp2" | awk '/not found/ && $1 != "libcuda.so.1" { print; missing = 1 } END { exit missing }'
+          (
+            cd "$out"
+            find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+          tar -C "$out" -cf - . | gzip -1 > "$GITHUB_WORKSPACE/basalt-tp2-sm75-ubuntu24.04-cuda13.2-offline.tar.gz"
+          gzip -t "$GITHUB_WORKSPACE/basalt-tp2-sm75-ubuntu24.04-cuda13.2-offline.tar.gz"
+          sha256sum "$GITHUB_WORKSPACE/basalt-tp2-sm75-ubuntu24.04-cuda13.2-offline.tar.gz" \
+            > "$GITHUB_WORKSPACE/basalt-tp2-sm75-ubuntu24.04-cuda13.2-offline.tar.gz.sha256"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: basalt-tp2-sm75-ubuntu24.04-cuda13.2-offline
+          path: |
+            basalt-tp2-sm75-ubuntu24.04-cuda13.2-offline.tar.gz
+            basalt-tp2-sm75-ubuntu24.04-cuda13.2-offline.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30

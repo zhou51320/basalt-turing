@@ -3,8 +3,8 @@
 Usage:
   python3 tools/convert/qwen4_split_native.py \
       --gguf /path/to/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf \
-      --ple-gguf /path/to/Qwen4-35B-A3B-PLE-Q8_0.gguf \
-      --out /path/to/split-native-iq4nl-q8ple.gguf
+      --ple-gguf /path/to/Qwen4-35B-A3B-ngram-BF16.gguf \
+      --out /path/to/split-native-q4xl-bf16ple.gguf
 
 What it does:
   1. Drops blk.40.* (MTP) and split.* keys, sets block_count=40 and hyper_connection.low_rank=288.
@@ -86,7 +86,8 @@ def pad_hc(name: str, mat: np.ndarray, lr: int) -> np.ndarray:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gguf", required=True, help="shard 1 of source qwen4exp GGUF")
-    ap.add_argument("--ple-gguf", default=None, help="optional GGUF holding per_layer_token_embd.weight (e.g. Q8_0 PLE)")
+    ap.add_argument("--ple-gguf", default=None,
+                    help="optional GGUF holding per_layer_token_embd.weight (Q8_0 or BF16 PLE)")
     ap.add_argument("--out", required=True, help="output split-native single-file GGUF")
     ap.add_argument("--lr", type=int, default=LR_TARGET, help="padded HC low_rank (default 288)")
     ap.add_argument("--down-type", choices=("q4_0", "keep"), default="q4_0",
@@ -175,8 +176,9 @@ def main() -> int:
         ple_tensor = matches[0]
     if ple_tensor is None:
         raise SystemExit("per_layer_token_embd.weight not found in --gguf; pass --ple-gguf")
-    if ple_tensor.tensor_type != Q.Q8_0:
-        print(f"WARNING: per_layer_token_embd.weight is {ple_tensor.tensor_type.name} (recommended Q8_0)", file=sys.stderr)
+    if ple_tensor.tensor_type not in (Q.Q8_0, Q.BF16):
+        print(f"WARNING: per_layer_token_embd.weight is {ple_tensor.tensor_type.name} (supported table types are Q8_0 and BF16)",
+              file=sys.stderr)
     w.add_tensor("per_layer_token_embd.weight", ple_tensor.data, raw_dtype=ple_tensor.tensor_type)
 
     print("writing GGUF to disk...", flush=True)

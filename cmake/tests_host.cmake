@@ -443,3 +443,10 @@ endif()
 # and writes real VRAM, so a machine without a device fails this test rather than skipping it silently -
 # which is correct: an engine that targets one GPU should not report a pass for having no GPU.
 basalt_gpu_test(NAME cuda_device_selftest COMMAND basalt-device --selftest)
+
+if(BASALT_TP2)
+  add_executable(tp2_bf16_decode_test tests/models/qwen4exp/tp2_bf16_decode_test.cpp)
+  target_include_directories(tp2_bf16_decode_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/models/qwen4exp/tp2/src)
+  basalt_embed_manifest(tp2_bf16_decode_test)
+  basalt_cpu_test(NAME tp2_bf16_decode_test COMMAND tp2_bf16_decode_test)
+endif()

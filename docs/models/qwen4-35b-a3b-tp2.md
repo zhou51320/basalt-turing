@@ -54,6 +54,34 @@ python3 tools/convert/qwen4_mtp_lr288.py \
     --gguf mtp-Qwen4-35B-A3B-Q8_0.gguf --out mtp-bf16/rt-lr288-v2
 ```
 
+### UD-Q4_K_XL source files
+
+This fork's TP2 loader accepts the Unsloth `UD-Q4_K_XL` expert types, including its Q6_K layers, and supports a BF16
+PLE table. BF16 is the highest available PLE precision; the Q4_K_XL shard's Q8_0 table is lower precision. Download
+both model shards, the BF16 table, Q8_0 MTP file and tokenizer on a connected Windows PC with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\download_qwen4_q4xl.ps1 `
+  -Destination E:\models\qwen4-q4xl -IncludeVision
+```
+
+`-IncludeVision` also downloads `mmproj-F16.gguf`; omit it for text-only use. The script resumes interrupted downloads,
+tries `hf-mirror.com` before Hugging Face, and writes `SHA256SUMS.txt` so the transferred files can be checked.
+
+The BF16 table is 39.06 GB and stays in host memory; it does not use VRAM. After transferring the directory to Linux,
+create the split-native model and MTP runtime:
+
+```sh
+MODEL_DIR=/path/to/qwen4-q4xl
+python3 tools/convert/qwen4_split_native.py \
+    --gguf "$MODEL_DIR/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf" \
+    --ple-gguf "$MODEL_DIR/ngram/Qwen4-35B-A3B-ngram-BF16.gguf" \
+    --out "$MODEL_DIR/split-native-q4xl-bf16ple.gguf"
+python3 tools/convert/qwen4_mtp_lr288.py \
+    --gguf "$MODEL_DIR/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf" \
+    --out "$MODEL_DIR/mtp-bf16/rt-lr288-v2"
+```
+
 The engine's `--mtp` uses `draft_vocab.bin` inside the runtime directory; pass `--draft-vocab FILE` (whole `int32`
 token ids) or copy one into the directory if it has none.
 
