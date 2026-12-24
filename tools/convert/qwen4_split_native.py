@@ -86,6 +86,8 @@ def pad_hc(name: str, mat: np.ndarray, lr: int) -> np.ndarray:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gguf", required=True, help="shard 1 of source qwen4exp GGUF")
+    ap.add_argument("--gguf-shard", action="append", default=[],
+                    help="an additional source shard; repeat once for every remaining GGUF shard")
     ap.add_argument("--ple-gguf", default=None,
                     help="optional GGUF holding per_layer_token_embd.weight (Q8_0 or BF16 PLE)")
     ap.add_argument("--out", required=True, help="output split-native single-file GGUF")
@@ -94,7 +96,21 @@ def main() -> int:
                     help="requantize blk.*.ffn_down_exps.weight to Q4_0 (default) or keep source")
     a = ap.parse_args()
 
-    r = gguf.GGUFReader(a.gguf)
+    readers = [gguf.GGUFReader(path) for path in [a.gguf, *a.gguf_shard]]
+    r = readers[0]
+    split_counts = [reader.fields.get("split.count") for reader in readers]
+    split_numbers = [reader.fields.get("split.no") for reader in readers]
+    if any(x is not None for x in split_counts + split_numbers):
+        if any(x is None for x in split_counts) or any(x is None for x in split_numbers):
+            raise SystemExit("all GGUF shards must carry split.count and split.no metadata")
+        counts = [int(x.contents()) for x in split_counts]
+        numbers = [int(x.contents()) for x in split_numbers]
+        if len(set(counts)) != 1 or counts[0] != len(readers):
+            raise SystemExit(f"expected {counts[0]} GGUF shards but received {len(readers)}")
+        if sorted(numbers) != list(range(counts[0])):
+            raise SystemExit(f"GGUF shard numbers are incomplete or repeated: {numbers}")
+        readers = [reader for _, reader in sorted(zip(numbers, readers), key=lambda item: item[0])]
+        r = readers[0]
     meta = {k: f.contents() for k, f in r.fields.items() if not k.startswith("GGUF.")}
     if meta.get("general.architecture") != "qwen4exp":
         raise SystemExit(f"expected qwen4exp, got {meta.get('general.architecture')!r}")
@@ -148,24 +164,30 @@ def main() -> int:
         w.add_tensor(name, data, raw_dtype=ttype)
 
     ple_tensor = None
-    for idx, t in enumerate(r.tensors):
-        if t.name.startswith(drop_prefix):
-            continue
-        if t.name == "per_layer_token_embd.weight":
-            ple_tensor = t
-            continue
-        if t.name in splits:
-            rows = int(t.shape[1]) if len(t.shape) > 1 else 1
-            cols = int(t.shape[0])
-            row_bytes = t.data.nbytes // rows
-            flat = t.data.reshape(-1).view(np.uint8)
-            for sname, r0, r1 in splits[t.name]:
-                part = np.ascontiguousarray(flat[r0 * row_bytes:r1 * row_bytes]).reshape(r1 - r0, row_bytes)
-                add_one(sname, part, t.tensor_type, (cols, r1 - r0))
-        else:
-            add_one(t.name, t.data, t.tensor_type, t.shape)
-        if (idx + 1) % 64 == 0:
-            print(f"processed {idx + 1}/{len(r.tensors)} tensors...", flush=True)
+    processed = 0
+    total_tensors = sum(len(reader.tensors) for reader in readers)
+    for reader in readers:
+        for t in reader.tensors:
+            processed += 1
+            if t.name.startswith(drop_prefix):
+                continue
+            if t.name == "per_layer_token_embd.weight":
+                if ple_tensor is not None:
+                    raise SystemExit("per_layer_token_embd.weight occurs in more than one source; pass --ple-gguf to select the table")
+                ple_tensor = t
+                continue
+            if t.name in splits:
+                rows = int(t.shape[1]) if len(t.shape) > 1 else 1
+                cols = int(t.shape[0])
+                row_bytes = t.data.nbytes // rows
+                flat = t.data.reshape(-1).view(np.uint8)
+                for sname, r0, r1 in splits[t.name]:
+                    part = np.ascontiguousarray(flat[r0 * row_bytes:r1 * row_bytes]).reshape(r1 - r0, row_bytes)
+                    add_one(sname, part, t.tensor_type, (cols, r1 - r0))
+            else:
+                add_one(t.name, t.data, t.tensor_type, t.shape)
+            if processed % 64 == 0:
+                print(f"processed {processed}/{total_tensors} tensors...", flush=True)
 
     ple_reader = None
     if a.ple_gguf:

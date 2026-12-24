@@ -58,32 +58,37 @@ python3 tools/convert/qwen4_mtp_lr288.py \
 
 This fork's TP2 loader accepts the Unsloth `UD-Q4_K_XL` expert types, including its Q6_K layers, and supports a BF16
 PLE table. BF16 is the highest available PLE precision; the Q4_K_XL shard's Q8_0 table is lower precision. Download
-both model shards, the BF16 table, Q8_0 MTP file and tokenizer on a connected Windows PC with:
+both model shards, the BF16 table, Q8_0 MTP file and tokenizer on a connected Windows PC with Python 3.12 or newer:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tools\download_qwen4_q4xl.ps1 `
-  -Destination E:\models\qwen4-q4xl -IncludeVision
+  -Destination E:\models\qwen4-q4xl
 ```
 
-`-IncludeVision` also downloads `mmproj-F16.gguf`; omit it for text-only use. The script resumes interrupted downloads,
-tries `hf-mirror.com` before Hugging Face, and writes `SHA256SUMS.txt` so the transferred files can be checked.
+The script downloads both Q4_K_XL shards, the BF16 PLE table, Q8_0 MTP file and tokenizer; it resumes interrupted
+downloads and tries `hf-mirror.com` before Hugging Face. It then creates an isolated `.convert-venv`, installs NumPy
+there, combines both model shards into `split-native-q4xl-bf16ple.gguf`, converts the MTP runtime, and builds an
+English plus CJK `draft_vocab.bin`. That vocabulary is copied into `mtp-bf16/rt-lr288-v2/`, where the engine loads
+it. `-IncludeVision` also downloads `mmproj-F16.gguf`. `-DownloadOnly` skips conversion, and `-ForceConvert` rebuilds
+an existing output while keeping the previous `ubuntu-ready` directory as a timestamped backup.
 
-The BF16 table is 39.06 GB and stays in host memory; it does not use VRAM. After transferring the directory to Linux,
-create the split-native model and MTP runtime:
+The BF16 PLE table is about 39.06 GB. Keep roughly 140 GB free on the destination drive for downloads and converted
+outputs. Source download hashes are written to `SOURCE_SHA256SUMS.txt`; the ready-to-transfer directory has its own
+`SHA256SUMS.txt`.
+
+Copy only `E:\models\qwen4-q4xl\ubuntu-ready` to Ubuntu. The folder contains the split-native GGUF, MTP runtime,
+CJK draft vocabulary, tokenizer files, checksum file and `run-tp2.sh`. The `basalt-tp2` executable is supplied by the
+offline build bundle and is not duplicated in the model folder. Put it on `PATH`, or specify it explicitly:
 
 ```sh
-MODEL_DIR=/path/to/qwen4-q4xl
-python3 tools/convert/qwen4_split_native.py \
-    --gguf "$MODEL_DIR/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf" \
-    --ple-gguf "$MODEL_DIR/ngram/Qwen4-35B-A3B-ngram-BF16.gguf" \
-    --out "$MODEL_DIR/split-native-q4xl-bf16ple.gguf"
-python3 tools/convert/qwen4_mtp_lr288.py \
-    --gguf "$MODEL_DIR/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf" \
-    --out "$MODEL_DIR/mtp-bf16/rt-lr288-v2"
+cd /path/to/ubuntu-ready
+chmod +x run-tp2.sh
+CUDA_VISIBLE_DEVICES=0,1 BASALT_TP2_BIN=/path/to/basalt-tp2 ./run-tp2.sh
 ```
 
-The engine's `--mtp` uses `draft_vocab.bin` inside the runtime directory; pass `--draft-vocab FILE` (whole `int32`
-token ids) or copy one into the directory if it has none.
+The launcher defaults to context 1,048,576, speculative depth 3, n-gram lookup 15, cache 4096 MiB and batch 1. Set
+`MAX_CONTEXT`, `SPEC`, `LOOKUP`, `CONVERSATION_CACHE_MIB` or `BATCH` to override these values. Set `ENABLE_VISION=1`
+when the vision sidecar is running and the projector was downloaded.
 
 ## Run
 

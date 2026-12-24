@@ -11,6 +11,9 @@ on:
       - 'tools/tp2_meta_pack.py'
       - 'tools/convert/**'
       - 'tools/download_qwen4_q4xl.ps1'
+      - 'tools/run_qwen4_q4xl_tp2.sh'
+      - 'tools/tokenizer.py'
+      - 'src/models/qwen4exp/tp2/data/draft_vocab_en.bin'
       - 'tests/models/qwen4exp/tp2_bf16_decode_test.cpp'
       - 'serve/**'
       - 'data/flags.toml'
@@ -99,6 +102,9 @@ jobs:
           install -m 755 tools/tp2_engine.py "$out/tools/tp2_engine.py"
           install -m 644 tools/tp2_meta_pack.py "$out/tools/tp2_meta_pack.py"
           install -m 644 tools/download_qwen4_q4xl.ps1 "$out/tools/download_qwen4_q4xl.ps1"
+          install -m 755 tools/run_qwen4_q4xl_tp2.sh "$out/tools/run_qwen4_q4xl_tp2.sh"
+          install -m 644 tools/tokenizer.py "$out/tools/tokenizer.py"
+          install -m 644 src/models/qwen4exp/tp2/data/draft_vocab_en.bin "$out/data/draft_vocab_en.bin"
           install -m 644 data/flags.toml "$out/data/flags.toml"
           install -m 644 docs/models/qwen4-35b-a3b-tp2.md "$out/docs/qwen4-35b-a3b-tp2.md"
           install -m 644 LICENSE THIRD_PARTY_LICENSES "$out/"
@@ -132,7 +138,7 @@ jobs:
           CUDA toolkit: 13.2
           Host baseline: Ubuntu 24.04 x86_64
           Required GPU: two NVIDIA Turing cards, such as RTX 2080 Ti
-          Model weights: not included; use tools/download_qwen4_q4xl.ps1 on Windows
+          Model weights: not included; use tools/download_qwen4_q4xl.ps1 on Windows to download and convert them
           PLE: BF16 n-gram table, 39.06 GB, highest precision supported by this TP2 build
           Driver: supplied by the target host; libcuda.so.1 is not bundled
           EOF
@@ -142,7 +148,8 @@ jobs:
 
           Requires Ubuntu 24.04 x86_64, a CUDA 13 compatible NVIDIA driver, and two Turing
           cards. Model weights are separate. On Windows, run the included
-          tools/download_qwen4_q4xl.ps1 and transfer the resulting model directory.
+          tools/download_qwen4_q4xl.ps1; it downloads and converts the Q4_K_XL trunk,
+          BF16 PLE, MTP runtime, and CJK draft vocabulary into ubuntu-ready.
 
           The Q4_K_XL source needs conversion before TP2 use. See docs/qwen4-35b-a3b-tp2.md.
           The engine uses the split-native GGUF, the converted MTP runtime, and the downloaded
