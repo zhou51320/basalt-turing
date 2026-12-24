@@ -148,7 +148,7 @@ jobs:
 
           Requires Ubuntu 24.04 x86_64, a CUDA 13 compatible NVIDIA driver, and two Turing
           cards. Model weights are separate. On Windows, run the included
-          tools/download_qwen4_q4xl.ps1; it downloads and converts the Q4_K_XL trunk,
+          tools/download_qwen4_q4xl.ps1; it downloads from ModelScope and converts the Q4_K_XL trunk,
           BF16 PLE, MTP runtime, and CJK draft vocabulary into ubuntu-ready.
 
           The Q4_K_XL source needs conversion before TP2 use. See docs/qwen4-35b-a3b-tp2.md.

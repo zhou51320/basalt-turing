@@ -65,9 +65,9 @@ powershell -ExecutionPolicy Bypass -File .\tools\download_qwen4_q4xl.ps1 `
   -Destination E:\models\qwen4-q4xl
 ```
 
-The script downloads both Q4_K_XL shards, the BF16 PLE table, Q8_0 MTP file and tokenizer; it resumes interrupted
-downloads and tries `hf-mirror.com` before Hugging Face. It then creates an isolated `.convert-venv`, installs NumPy
-there, combines both model shards into `split-native-q4xl-bf16ple.gguf`, converts the MTP runtime, and builds an
+The script downloads both Q4_K_XL shards, the BF16 PLE table, Q8_0 MTP file and tokenizer from ModelScope; it resumes
+interrupted downloads. It then creates an isolated `.convert-venv`, installs NumPy there, combines both model shards
+into `split-native-q4xl-bf16ple.gguf`, converts the MTP runtime, and builds an
 English plus CJK `draft_vocab.bin`. That vocabulary is copied into `mtp-bf16/rt-lr288-v2/`, where the engine loads
 it. `-IncludeVision` also downloads `mmproj-F16.gguf`. `-DownloadOnly` skips conversion, and `-ForceConvert` rebuilds
 an existing output while keeping the previous `ubuntu-ready` directory as a timestamped backup.

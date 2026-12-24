@@ -33,7 +33,7 @@ if (-not $DownloadOnly -and (Test-Path -LiteralPath $Ready)) {
 
 New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 
-function Save-HuggingFaceFile {
+function Save-ModelScopeFile {
     param(
         [Parameter(Mandatory = $true)][string]$Repository,
         [Parameter(Mandatory = $true)][string]$Path,
@@ -49,34 +49,27 @@ function Save-HuggingFaceFile {
     }
 
     $partial = "$output.partial"
-    $urls = @(
-        "https://hf-mirror.com/$Repository/resolve/main/$Path",
-        "https://huggingface.co/$Repository/resolve/main/$Path"
-    )
-
-    foreach ($url in $urls) {
-        Write-Host "Downloading $Path"
-        & curl.exe --fail --location --retry 8 --retry-delay 2 --retry-all-errors `
-            --connect-timeout 30 --continue-at - --output $partial $url
-        if ($LASTEXITCODE -eq 0) {
-            Move-Item -LiteralPath $partial -Destination $output
-            return
-        }
-        Write-Warning "Download failed from $url; trying the next source. Partial data is kept for resume."
+    $url = "https://www.modelscope.cn/models/$Repository/resolve/master/$Path"
+    Write-Host "Downloading from ModelScope: $Path"
+    & curl.exe --fail --location --retry 8 --retry-delay 2 --retry-all-errors `
+        --connect-timeout 30 --continue-at - --output $partial $url
+    if ($LASTEXITCODE -eq 0) {
+        Move-Item -LiteralPath $partial -Destination $output
+        return
     }
 
-    throw "Could not download $Path. The partial file, if any, remains at $partial."
+    throw "Could not download $Path from ModelScope. The partial file, if any, remains at $partial."
 }
 
 foreach ($file in $ModelFiles) {
-    Save-HuggingFaceFile -Repository $ModelRepository -Path $file
+    Save-ModelScopeFile -Repository $ModelRepository -Path $file
 }
-Save-HuggingFaceFile -Repository $PleRepository -Path 'ngram/Qwen4-35B-A3B-ngram-BF16.gguf'
+Save-ModelScopeFile -Repository $PleRepository -Path 'ngram/Qwen4-35B-A3B-ngram-BF16.gguf'
 foreach ($file in $TokenizerFiles) {
-    Save-HuggingFaceFile -Repository $TokenizerRepository -Path "tokenizer-compat/$file" -LocalPath "tokenizer/$file"
+    Save-ModelScopeFile -Repository $TokenizerRepository -Path "tokenizer-compat/$file" -LocalPath "tokenizer/$file"
 }
 if ($IncludeVision) {
-    Save-HuggingFaceFile -Repository $ModelRepository -Path 'mmproj-F16.gguf'
+    Save-ModelScopeFile -Repository $ModelRepository -Path 'mmproj-F16.gguf'
 }
 
 $sourceFiles = @(
@@ -100,6 +93,7 @@ $hashes = foreach ($file in $sourceFiles) {
 }
 $hashes | Set-Content -LiteralPath (Join-Path $Destination 'SOURCE_SHA256SUMS.txt') -Encoding Ascii
 Write-Host "Source download hashes: $(Join-Path $Destination 'SOURCE_SHA256SUMS.txt')"
+Write-Host 'All source files were downloaded from ModelScope.'
 
 if ($DownloadOnly) {
     Write-Host "Downloads are ready in $Destination. Conversion was skipped by -DownloadOnly."
